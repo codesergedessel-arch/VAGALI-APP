@@ -1,0 +1,6 @@
+{
+  "name": "VAGALI CSD40°",
+  "description": "Application interactive et scientifique basée sur le Livre 5 de Code Serge Dessel® : protocole Reset Rapide Froid + Soupir, plan 30 jours, suivi VFC hebdomadaire, preuves scientifiques et débunking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
