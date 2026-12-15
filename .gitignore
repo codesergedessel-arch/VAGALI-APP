@@ -8,4 +8,5 @@ coverage/
 !.env.example
 .dev.vars*
 .wrangler/
+bun.lock
 
