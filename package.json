@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "deploy:pages": "npx wrangler pages deploy dist"
+    "deploy:pages": "npx wrangler pages deploy dist --project-name vagali-csd40 --branch main --account-id ac334d7ff22abdd762508331995d5772"
   },
   "engines": {
     "node": ">=22.0.0"
