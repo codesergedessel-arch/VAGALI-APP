@@ -1,4 +1,9 @@
 name = "vagali-csd40"
 compatibility_date = "2026-01-01"
 compatibility_flags = ["nodejs_compat"]
-pages_build_output_dir = "dist"
+
+# Site statique (build Vite → dist/). Aucun script Worker requis :
+# le déploiement Workers Builds publie uniquement les assets de dist/.
+[assets]
+directory = "./dist"
+not_found_handling = "single-page-application"
