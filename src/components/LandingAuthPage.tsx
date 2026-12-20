@@ -196,10 +196,10 @@ export function LandingAuthPage({
                     01.
                   </span>
                   <div className="space-y-0.5">
-                    <p className="font-semibold text-white">Identification nominative</p>
+                    <p className="font-semibold text-white">Compte Code Serge Dessel®</p>
                     <p className="text-xs sm:text-sm text-slate-400">
-                      Renseignez votre nom, prénom, âge et adresse email pour personnaliser vos
-                      exports et suivis VFC.
+                      Connectez-vous ou créez votre compte e-mail / mot de passe commun à VAGALI,
+                      AXISFIT40+ et ChiroNutrition.
                     </p>
                   </div>
                 </li>
@@ -208,10 +208,10 @@ export function LandingAuthPage({
                     02.
                   </span>
                   <div className="space-y-0.5">
-                    <p className="font-semibold text-white">Validation du code d’accès</p>
+                    <p className="font-semibold text-white">Vérification centrale des droits</p>
                     <p className="text-xs sm:text-sm text-slate-400">
-                      Entrez votre code client (accès définitif) ou votre code testeur (valable 60
-                      jours dès la 1ère connexion).
+                      Achat individuel VAGALI, abonnement intégral, code testeur (60 jours) ou code
+                      développeur permanent vérifiés par l’API centrale.
                     </p>
                   </div>
                 </li>

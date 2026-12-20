@@ -1,5 +1,6 @@
-import { Home, KeyRound, Lock, LogOut } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { User } from 'firebase/auth';
+import { Cloud, CloudOff, Home, KeyRound, Lock, LogOut } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessModal } from './components/AccessModal';
 import { HeroOverview } from './components/HeroOverview';
 import { LandingAuthPage } from './components/LandingAuthPage';
@@ -24,19 +25,31 @@ import {
   ModuleId,
   PersistedAppState,
   PlanDayRating,
+  UserProfile,
   VfcEntry,
 } from './types/vagus';
+import { centralAuthBridge } from './services/centralAuthBridge';
 import {
-  DEFAULT_CHECKOUT_URL,
-  HOURS_48_MS,
+  getCurrentFirebaseIdToken,
+  isFirebaseConfigured,
+  signOutFromFirebase,
+  subscribeToFirebaseAuth,
+} from './services/firebaseClient';
+import {
+  SyncQueueKind,
+  SyncStatus,
+  createSyncCoordinator,
+  markPendingChanges,
+  prepareLogoutIsolation,
+  pullAndMergeUserData,
+  pushUserDataChanges,
+} from './services/userDataSync';
+import {
   formatRemainingTime,
-  getOrRecordTesterFirstActivation,
-  getOrRecordTrialFirstActivation,
   getTierDisplayLabel,
   isFullAppTier,
   isModuleAllowedForTier,
   isSessionActive,
-  isTrialTier,
 } from './utils/accessControl';
 
 const STORAGE_KEY = 'vagali_csd40_nerf_vague_v1';
@@ -53,9 +66,7 @@ const DEFAULT_STATE: PersistedAppState = {
   vfcEntries: [],
   diveDurationSec: 15,
   sighCyclesTarget: 4,
-  accessSession: null,
-  checkoutUrl: DEFAULT_CHECKOUT_URL,
-  generatedCodesHistory: [],
+  userProfile: null,
 };
 
 function loadInitialState(): PersistedAppState {
@@ -67,7 +78,14 @@ function loadInitialState(): PersistedAppState {
       window.localStorage.setItem(LANDING_HOME_MIGRATION_KEY, '1');
       return DEFAULT_STATE;
     }
-    const parsed = JSON.parse(raw) as Partial<PersistedAppState>;
+    const parsed = JSON.parse(raw) as Partial<PersistedAppState> & {
+      accessSession?: {
+        tier?: string;
+        codeUsed?: string;
+        activatedAt?: number;
+        user?: UserProfile;
+      } | null;
+    };
     const hasMigratedDiveDefault =
       window.localStorage.getItem(DIVE_DEFAULT_MIGRATION_KEY) === '1';
     if (!hasMigratedDiveDefault) {
@@ -83,28 +101,18 @@ function loadInitialState(): PersistedAppState {
     if (!hasMigratedLandingHome) {
       window.localStorage.setItem(LANDING_HOME_MIGRATION_KEY, '1');
     }
-    let loadedSession = parsed.accessSession || null;
-    if (loadedSession && loadedSession.tier === 'tester60') {
-      getOrRecordTesterFirstActivation(loadedSession.codeUsed, loadedSession.activatedAt);
-    }
-    if (loadedSession && isTrialTier(loadedSession.tier)) {
-      const firstTrial = getOrRecordTrialFirstActivation(loadedSession.activatedAt);
-      loadedSession = {
-        ...loadedSession,
-        tier: 'trial48',
-        activatedAt: firstTrial,
-        expiresAt: firstTrial + HOURS_48_MS,
-      };
-    }
-    if (!hasMigratedLandingHome) {
-      loadedSession = null;
-    }
-    const resolvedModule: ModuleId =
-      !hasMigratedIdFormDefault && !isSessionActive(loadedSession)
-        ? 'urgence'
-        : parsed.activeModule || 'urgence';
+
+    const legacyProfile = parsed.userProfile ?? parsed.accessSession?.user ?? null;
+    const validProfile =
+      legacyProfile &&
+      typeof legacyProfile.lastName === 'string' &&
+      typeof legacyProfile.firstName === 'string' &&
+      typeof legacyProfile.email === 'string'
+        ? legacyProfile
+        : null;
+
     return {
-      activeModule: resolvedModule,
+      activeModule: parsed.activeModule || 'urgence',
       selectedDay:
         typeof parsed.selectedDay === 'number' && parsed.selectedDay >= 1 && parsed.selectedDay <= 30
           ? parsed.selectedDay
@@ -125,14 +133,7 @@ function loadInitialState(): PersistedAppState {
           : 15,
       sighCyclesTarget:
         typeof parsed.sighCyclesTarget === 'number' ? parsed.sighCyclesTarget : 4,
-      accessSession: loadedSession,
-      checkoutUrl:
-        typeof parsed.checkoutUrl === 'string' && parsed.checkoutUrl.trim()
-          ? parsed.checkoutUrl
-          : DEFAULT_CHECKOUT_URL,
-      generatedCodesHistory: Array.isArray(parsed.generatedCodesHistory)
-        ? parsed.generatedCodesHistory
-        : [],
+      userProfile: validProfile,
     };
   } catch {
     return DEFAULT_STATE;
@@ -151,9 +152,29 @@ const MODULE_TABS: { id: ModuleId; shortLabel: string }[] = [
 
 export default function App() {
   const [state, setState] = useState<PersistedAppState>(loadInitialState);
+  // Authentification Firebase + droits vérifiés auprès de l'API centrale (jamais dans localStorage)
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [accessSession, setAccessSession] = useState<AccessSession | null>(null);
+  const [entitlementMessage, setEntitlementMessage] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const [codeModalOpen, setCodeModalOpen] = useState(false);
   const [showHomePage, setShowHomePage] = useState(false);
 
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const skipNextPushRef = useRef(false);
+  const syncedUidRef = useRef<string | null>(null);
+  const needsRefreshRef = useRef(false);
+  const pendingSignupProfileRef = useRef<{ uid: string; profile: UserProfile } | null>(null);
+  const activeUserRef = useRef<User | null>(null);
+  activeUserRef.current = firebaseUser;
+  const coordinatorRef = useRef<ReturnType<typeof createSyncCoordinator> | null>(null);
+  if (!coordinatorRef.current) {
+    coordinatorRef.current = createSyncCoordinator();
+  }
+  const runQueuedSyncRef = useRef<(kind: SyncQueueKind) => void>(() => {});
+
+  // Cache local permanent (données utilisateur uniquement — aucun droit d'accès)
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -162,10 +183,282 @@ export default function App() {
     }
   }, [state]);
 
-  const hasActiveAccess = isSessionActive(state.accessSession);
-  const activeTier = hasActiveAccess ? state.accessSession?.tier ?? null : null;
+  const applyPendingProfileIfReady = useCallback((uid: string) => {
+    const pending = pendingSignupProfileRef.current;
+    if (!pending || pending.uid !== uid) return;
+    pendingSignupProfileRef.current = null;
+    const current = stateRef.current.userProfile;
+    const merged: UserProfile = {
+      lastName: current?.lastName || pending.profile.lastName,
+      firstName: current?.firstName || pending.profile.firstName,
+      age: current?.age ?? pending.profile.age,
+      email: pending.profile.email || current?.email || '',
+    };
+    if (
+      !current ||
+      current.lastName !== merged.lastName ||
+      current.firstName !== merged.firstName ||
+      current.age !== merged.age ||
+      current.email !== merged.email
+    ) {
+      coordinatorRef.current?.noteLocalMutation();
+      setState((prev) => ({ ...prev, userProfile: merged }));
+    }
+  }, []);
+
+  const runInitialDataSync = useCallback(
+    async (user: User) => {
+      const coordinator = coordinatorRef.current!;
+      await coordinator.runExclusive(
+        'pull',
+        async () => {
+          const startSeq = coordinator.getMutationSeq();
+          setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
+          const idToken = await user.getIdToken();
+          if (!idToken) return;
+
+          const result = await pullAndMergeUserData(
+            idToken,
+            user.uid,
+            stateRef.current,
+            DEFAULT_STATE,
+            { hasNewerLocalChanges: () => coordinator.getMutationSeq() !== startSeq }
+          );
+
+          // Vérifier que le compte Firebase actif n'a pas changé pendant l'appel réseau
+          if (activeUserRef.current?.uid !== user.uid) return;
+
+          setSyncStatus(result.status);
+          needsRefreshRef.current = Boolean(result.needsRefresh);
+
+          const isStale = coordinator.getMutationSeq() !== startSeq;
+          if (!isStale && result.mergedState && result.mergedState !== stateRef.current) {
+            skipNextPushRef.current = true;
+            setState(result.mergedState);
+          }
+
+          if (result.initialReadSucceeded) {
+            syncedUidRef.current = user.uid;
+            applyPendingProfileIfReady(user.uid);
+          } else {
+            // Interdire tout PUT tant que GET /data/state n'a pas réussi
+            syncedUidRef.current = null;
+          }
+        },
+        (next) => runQueuedSyncRef.current(next)
+      );
+    },
+    [applyPendingProfileIfReady]
+  );
+
+  const runPushSync = useCallback(
+    async (user: User) => {
+      // Bloque tout PUT avant une lecture initiale GET réussie
+      if (syncedUidRef.current !== user.uid) return;
+      if (needsRefreshRef.current) {
+        await runInitialDataSync(user);
+        return;
+      }
+
+      const coordinator = coordinatorRef.current!;
+      await coordinator.runExclusive(
+        'push',
+        async () => {
+          if (syncedUidRef.current !== user.uid) return;
+          if (needsRefreshRef.current) {
+            coordinator.queue('pull');
+            return;
+          }
+
+          const startSeq = coordinator.getMutationSeq();
+          const snapshot = stateRef.current;
+          setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
+          const idToken = await getCurrentFirebaseIdToken(false);
+          if (!idToken) return;
+
+          const pushed = await pushUserDataChanges(idToken, user.uid, snapshot, undefined, {
+            hasNewerLocalChanges: () => coordinator.getMutationSeq() !== startSeq,
+          });
+
+          if (activeUserRef.current?.uid !== user.uid) return;
+
+          setSyncStatus(pushed.status);
+          if (pushed.needsRefresh) {
+            needsRefreshRef.current = true;
+            // Si une modification est déjà en attente ou si une nouvelle lecture est requise,
+            // relancer un GET avant toute écriture ultérieure.
+            if (coordinator.getMutationSeq() !== startSeq) {
+              coordinator.queue('pull');
+            }
+          }
+
+          const isStale = coordinator.getMutationSeq() !== startSeq;
+          if (!isStale && pushed.mergedState && pushed.mergedState !== stateRef.current) {
+            skipNextPushRef.current = true;
+            setState(pushed.mergedState);
+          }
+        },
+        (next) => runQueuedSyncRef.current(next)
+      );
+    },
+    [runInitialDataSync]
+  );
+
+  useEffect(() => {
+    runQueuedSyncRef.current = (kind: SyncQueueKind) => {
+      const user = activeUserRef.current;
+      if (!user) return;
+      if (kind === 'pull' || needsRefreshRef.current || syncedUidRef.current !== user.uid) {
+        void runInitialDataSync(user);
+      } else {
+        void runPushSync(user);
+      }
+    };
+  }, [runInitialDataSync, runPushSync]);
+
+  const verifyUserWithCentralApi = useCallback(
+    async (user: User, forceRefresh = false) => {
+      const idToken = await user.getIdToken(forceRefresh);
+      const entitlement = await centralAuthBridge.verifyClientEntitlement(idToken);
+      if (activeUserRef.current?.uid !== user.uid) return;
+
+      if (!entitlement.allowed || !entitlement.tier) {
+        setAccessSession(null);
+        setEntitlementMessage(entitlement.reason || 'Aucun droit VAGALI actif sur ce compte.');
+        setShowHomePage(false);
+        syncedUidRef.current = null;
+        return;
+      }
+
+      const mapped = centralAuthBridge.mapToUserProfile({
+        email: user.email || '',
+        displayName: user.displayName,
+      });
+      // Ne jamais réutiliser le profil d'un autre compte non vérifié
+      const existingSameAccount =
+        syncedUidRef.current === user.uid ? stateRef.current.userProfile : null;
+      const mergedProfile: UserProfile = {
+        lastName: existingSameAccount?.lastName || mapped.lastName || '',
+        firstName: existingSameAccount?.firstName || mapped.firstName || '',
+        age: existingSameAccount?.age,
+        email: user.email || existingSameAccount?.email || '',
+      };
+
+      setEntitlementMessage(null);
+      setAccessSession({
+        user: mergedProfile,
+        uid: user.uid,
+        tier: entitlement.tier,
+        source: entitlement.source,
+        codeUsed: entitlement.codeUsed ?? null,
+        activatedAt: entitlement.activatedAt ?? Date.now(),
+        expiresAt: entitlement.expiresAt ?? null,
+      });
+
+      if (syncedUidRef.current !== user.uid) {
+        void runInitialDataSync(user);
+      }
+    },
+    [runInitialDataSync]
+  );
+
+  // Observer Firebase Authentication (compte commun aux 3 applications Code Serge Dessel)
+  useEffect(() => {
+    if (!isFirebaseConfigured()) {
+      setFirebaseUser(null);
+      setAccessSession(null);
+      return;
+    }
+
+    return subscribeToFirebaseAuth((user) => {
+      const prevUid = activeUserRef.current?.uid ?? null;
+      activeUserRef.current = user;
+      setFirebaseUser(user);
+
+      if (!user) {
+        setAccessSession(null);
+        setEntitlementMessage(null);
+        setSyncStatus('idle');
+        syncedUidRef.current = null;
+        needsRefreshRef.current = false;
+        pendingSignupProfileRef.current = null;
+        setShowHomePage(false);
+        return;
+      }
+
+      if (prevUid && prevUid !== user.uid) {
+        // Sauvegarder d'abord les éventuelles données non synchronisées du compte précédent
+        prepareLogoutIsolation(prevUid, stateRef.current);
+        // Isolation immédiate lors d'un basculement direct vers un autre compte
+        syncedUidRef.current = null;
+        needsRefreshRef.current = false;
+        pendingSignupProfileRef.current = null;
+        coordinatorRef.current?.resetMutationSeq();
+        skipNextPushRef.current = true;
+        setState(DEFAULT_STATE);
+      }
+
+      void verifyUserWithCentralApi(user, false);
+    });
+  }, [verifyUserWithCentralApi]);
+
+  const hasActiveAccess = Boolean(firebaseUser) && isSessionActive(accessSession);
+  const activeTier = hasActiveAccess ? accessSession?.tier ?? null : null;
   const hasFullAccess = isFullAppTier(activeTier);
   const isShowingLanding = !hasActiveAccess || showHomePage;
+
+  // Revérification périodique des droits auprès de l'API centrale
+  useEffect(() => {
+    if (!firebaseUser || !hasActiveAccess) return;
+    const intervalId = window.setInterval(() => {
+      void verifyUserWithCentralApi(firebaseUser, false);
+    }, 5 * 60 * 1000);
+    const onFocus = () => {
+      void verifyUserWithCentralApi(firebaseUser, false);
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [firebaseUser, hasActiveAccess, verifyUserWithCentralApi]);
+
+  // Synchronisation automatique (avec debounce) lors de chaque modification de données
+  useEffect(() => {
+    if (!firebaseUser || !hasActiveAccess) return;
+    if (syncedUidRef.current !== firebaseUser.uid) return;
+    if (skipNextPushRef.current) {
+      skipNextPushRef.current = false;
+      return;
+    }
+
+    // Incrémenter immédiatement le compteur de mutations et marquer pendingChanges=true
+    coordinatorRef.current?.noteLocalMutation();
+    markPendingChanges(firebaseUser.uid);
+
+    const timeoutId = window.setTimeout(() => {
+      void runPushSync(firebaseUser);
+    }, 1200);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [state, firebaseUser, hasActiveAccess, runPushSync]);
+
+  // À la reconnexion réseau : synchronisation complète (lecture, fusion et écriture sous verrou unique)
+  useEffect(() => {
+    const onOnline = () => {
+      if (!firebaseUser || !hasActiveAccess) return;
+      void runInitialDataSync(firebaseUser);
+    };
+    const onOffline = () => {
+      if (hasActiveAccess) setSyncStatus('offline');
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [firebaseUser, hasActiveAccess, runInitialDataSync]);
 
   const completedDaysCount = Object.values(state.planProgress).filter((dayMap) =>
     ROUTINE_ITEMS.some((item) => Boolean(dayMap[item.id]))
@@ -281,13 +574,49 @@ export default function App() {
     }));
   };
 
-  const handleActivateSession = (accessSession: AccessSession) => {
+  const handleActivateSession = (nextSession: AccessSession) => {
     setShowHomePage(false);
-    setState((prev) => ({
-      ...prev,
-      accessSession,
-      activeModule: prev.activeModule === 'csd360' ? 'urgence' : prev.activeModule,
-    }));
+    setEntitlementMessage(null);
+    setAccessSession(nextSession);
+
+    const activeUid = nextSession.uid ?? firebaseUser?.uid ?? null;
+    if (activeUid && syncedUidRef.current === activeUid) {
+      setState((prev) => ({
+        ...prev,
+        userProfile: nextSession.user,
+        activeModule: prev.activeModule === 'csd360' ? 'urgence' : prev.activeModule,
+      }));
+    } else if (activeUid) {
+      // Différer l'application du profil jusqu'après la lecture GET initiale pour ne jamais
+      // polluer la sauvegarde d'un compte précédent.
+      pendingSignupProfileRef.current = { uid: activeUid, profile: nextSession.user };
+      if (firebaseUser) {
+        void runInitialDataSync(firebaseUser);
+      }
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleUpdateProfile = (profile: UserProfile) => {
+    setState((prev) => ({ ...prev, userProfile: profile }));
+    setAccessSession((prev) => (prev ? { ...prev, user: profile } : prev));
+  };
+
+  const handleLogout = async () => {
+    const currentUid = activeUserRef.current?.uid ?? firebaseUser?.uid ?? null;
+    // Sauvegarder uniquement les éventuelles modifications non synchronisées avant d'isoler la session
+    prepareLogoutIsolation(currentUid, stateRef.current);
+    setShowHomePage(false);
+    setAccessSession(null);
+    setEntitlementMessage(null);
+    setSyncStatus('idle');
+    syncedUidRef.current = null;
+    needsRefreshRef.current = false;
+    pendingSignupProfileRef.current = null;
+    coordinatorRef.current?.resetMutationSeq();
+    skipNextPushRef.current = true;
+    setState(DEFAULT_STATE);
+    await signOutFromFirebase();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -322,7 +651,7 @@ export default function App() {
       <main className="flex-1">
         {isShowingLanding ? (
           <LandingAuthPage
-            existingSession={state.accessSession}
+            existingSession={accessSession}
             isAuthenticated={hasActiveAccess}
             onOpenCodeModal={() => setCodeModalOpen(true)}
             onReturnToApp={handleEnterWorkspace}
@@ -344,38 +673,63 @@ export default function App() {
             <div id="module-workspace">
               <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-8">
               {/* Bandeau d'accès utilisateur actif */}
-              {state.accessSession && (
+              {accessSession && (
                 <div className="bg-[#0a1628] border border-[#d4af37]/30 rounded-lg p-4 sm:px-5 sm:py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                   <div className="space-y-1 text-xs sm:text-sm min-w-0">
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                       <span className="font-semibold text-white">
-                        {state.accessSession.user.firstName} {state.accessSession.user.lastName}
+                        {accessSession.user.firstName} {accessSession.user.lastName}
                       </span>
-                      {typeof state.accessSession.user.age === 'number' && (
+                      {typeof accessSession.user.age === 'number' && (
                         <>
                           <span aria-hidden="true" className="text-slate-600">·</span>
                           <span className="text-slate-300">
-                            {state.accessSession.user.age} ans
+                            {accessSession.user.age} ans
                           </span>
                         </>
                       )}
                       <span aria-hidden="true" className="text-slate-600">·</span>
                       <span className="text-slate-400 break-all">
-                        {state.accessSession.user.email}
+                        {accessSession.user.email}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-mono">
                       <span className="text-[#f0c850] font-semibold">
-                        {getTierDisplayLabel(state.accessSession.tier)}
+                        {getTierDisplayLabel(accessSession.tier)}
                       </span>
-                      <span aria-hidden="true" className="text-slate-600">·</span>
-                      <span className="text-slate-300">
-                        Code : {state.accessSession.codeUsed}
-                      </span>
+                      {accessSession.codeUsed && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-600">·</span>
+                          <span className="text-slate-300">
+                            Code : {accessSession.codeUsed}
+                          </span>
+                        </>
+                      )}
                       <span aria-hidden="true" className="text-slate-600">·</span>
                       <span className="text-emerald-400 tabular-nums">
-                        {formatRemainingTime(state.accessSession.expiresAt)}
+                        {formatRemainingTime(accessSession.expiresAt)}
                       </span>
+                      {syncStatus !== 'idle' && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-600">·</span>
+                          <span className="inline-flex items-center gap-1 text-slate-400">
+                            {syncStatus === 'offline' ? (
+                              <CloudOff className="w-3.5 h-3.5" aria-hidden="true" />
+                            ) : (
+                              <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
+                            )}
+                            <span>
+                              {syncStatus === 'syncing'
+                                ? 'Synchronisation…'
+                                : syncStatus === 'synced'
+                                ? 'Synchronisé'
+                                : syncStatus === 'offline'
+                                ? 'Hors ligne (cache local)'
+                                : 'Sync en attente'}
+                            </span>
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -395,16 +749,12 @@ export default function App() {
                       className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[44px] bg-[#050d1a] hover:bg-[#0f2038] text-[#f0c850] border border-[#d4af37]/40 text-xs font-medium rounded-md transition-colors sm:whitespace-nowrap"
                     >
                       <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      Identification &amp; Code
+                      Compte &amp; Accès
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => {
-                        setShowHomePage(false);
-                        setState((prev) => ({ ...prev, accessSession: null }));
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
+                      onClick={() => void handleLogout()}
                       aria-label="Se déconnecter et revenir à la page d'accueil"
                       className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] text-xs text-slate-300 hover:text-white bg-[#050d1a] border border-slate-800 rounded-md transition-colors whitespace-nowrap"
                     >
@@ -461,18 +811,15 @@ export default function App() {
                       <Lock className="w-6 h-6 text-[#f0c850] shrink-0 mt-0.5" aria-hidden="true" />
                       <div className="space-y-2 max-w-2xl">
                         <p className="text-xs font-mono text-[#d4af37]">
-                          ACCÈS RESTREINT · CODE ACHETEUR OU TESTEUR REQUIS
+                          ACCÈS RESTREINT · CODE TESTEUR OU DÉVELOPPEUR REQUIS
                         </p>
                         <h3 className="font-editorial text-2xl sm:text-3xl font-semibold text-white">
-                          Ce module est réservé à l’application complète
+                          Ce module nécessite une connexion valide
                         </h3>
                         <p className="text-sm text-slate-300 leading-relaxed">
-                          Votre essai gratuit de 48 heures permet d’utiliser librement le protocole{' '}
-                          <strong className="text-white">Reset Rapide (&lt; 60 s)</strong>. Toutes
-                          les autres fonctionnalités (Plan 30 Jours, Suivi VFC, Preuves &amp;
-                          Anatomie, Débunking &amp; Sécurité, Régulation &amp; Double Attention)
-                          sont accessibles uniquement après validation du code d’accès distribué aux
-                          acheteurs.
+                          Veuillez vous connecter avec un code testeur actif (60 jours) ou un code
+                          développeur permanent vérifié côté serveur pour accéder à l’ensemble des
+                          modules VAGALI CSD40°.
                         </p>
                       </div>
                     </div>
@@ -485,14 +832,6 @@ export default function App() {
                       >
                         <KeyRound className="w-4 h-4 shrink-0" aria-hidden="true" />
                         <span>Saisir mon code d’accès</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleSelectModule('urgence')}
-                        className="inline-flex items-center justify-center gap-2 px-4 py-3 min-h-[44px] bg-[#050d1a] hover:bg-[#0f2038] text-slate-200 border border-slate-700 text-xs sm:text-sm font-medium rounded-md transition-colors text-center sm:whitespace-nowrap"
-                      >
-                        <span>Revenir au Reset Rapide (48h gratuit)</span>
                       </button>
                     </div>
                   </div>
@@ -527,7 +866,7 @@ export default function App() {
                       <ModuleSuiviVfc
                         entries={state.vfcEntries}
                         dailyEntries={state.dailyWellnessEntries}
-                        userProfile={state.accessSession?.user ?? null}
+                        userProfile={accessSession?.user ?? state.userProfile}
                         onAddOrUpdateEntry={handleAddOrUpdateVfc}
                         onDeleteEntry={handleDeleteVfc}
                         onAddOrUpdateDailyEntry={handleAddOrUpdateDailyWellness}
@@ -545,8 +884,7 @@ export default function App() {
                     {state.activeModule === 'csd360' && (
                       <ModuleCodeSergeDessel
                         isAuthenticated={hasActiveAccess}
-                        accessTier={state.accessSession?.tier ?? null}
-                        checkoutUrl={state.checkoutUrl}
+                        accessTier={accessSession?.tier ?? null}
                         onSelectModule={handleSelectModule}
                         onGoToAccessGate={handleGoToAccessGate}
                         onOpenCodeModal={() => setCodeModalOpen(true)}
@@ -564,8 +902,13 @@ export default function App() {
       <AccessModal
         isOpen={codeModalOpen}
         onClose={() => setCodeModalOpen(false)}
-        session={state.accessSession}
+        firebaseUser={firebaseUser}
+        session={accessSession}
+        defaultProfile={state.userProfile}
+        entitlementMessage={entitlementMessage}
         onActivateSession={handleActivateSession}
+        onUpdateProfile={handleUpdateProfile}
+        onLogout={handleLogout}
       />
 
       <footer className="border-t border-slate-800/80 bg-[#050d1a]">

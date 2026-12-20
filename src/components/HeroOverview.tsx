@@ -133,7 +133,7 @@ export function HeroOverview({
                       onClick={() => handleStartModule('csd360')}
                       className="px-5 py-3 min-h-[44px] bg-[#0a1628] hover:bg-[#0f2038] text-slate-100 border border-slate-700 hover:border-[#d4af37]/40 font-medium text-sm rounded-md transition-colors text-center sm:whitespace-nowrap sm:shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f0c850]"
                     >
-                      Découvrir le Code Serge Dessel® (Gratuit)
+                      Découvrir le Code Serge Dessel®
                     </button>
                     <button
                       type="button"

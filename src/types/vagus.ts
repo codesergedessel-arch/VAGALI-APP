@@ -133,7 +133,7 @@ export interface GutBrainStep {
   bookPrinciple: string;
 }
 
-export type AccessTier = 'trial48' | 'trial72' | 'tester60' | 'lifetime';
+export type AccessTier = 'tester60' | 'developer' | 'client_entitlement';
 
 export interface UserProfile {
   lastName: string;
@@ -144,10 +144,12 @@ export interface UserProfile {
 
 export interface AccessSession {
   user: UserProfile;
+  uid?: string;
   tier: AccessTier;
-  codeUsed: string;
-  activatedAt: number; // timestamp ms
-  expiresAt: number | null; // null = accès complet définitif
+  source?: string;
+  codeUsed?: string | null;
+  activatedAt: number; // timestamp ms (première activation serveur pour tester60)
+  expiresAt: number | null; // null = accès permanent (developer ou droit actif côté API centrale)
 }
 
 export interface PersistedAppState {
@@ -159,7 +161,6 @@ export interface PersistedAppState {
   vfcEntries: VfcEntry[];
   diveDurationSec: number;
   sighCyclesTarget: number;
-  accessSession: AccessSession | null;
-  checkoutUrl: string;
-  generatedCodesHistory: { code: string; tier: AccessTier; createdAt: number }[];
+  /** Profil indicatif (exports PDF & pré-remplissage) — ne confère aucun droit d'accès. */
+  userProfile: UserProfile | null;
 }

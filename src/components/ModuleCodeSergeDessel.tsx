@@ -28,7 +28,6 @@ import { isFullAppTier, isModuleAllowedForTier } from '../utils/accessControl';
 interface ModuleCodeSergeDesselProps {
   isAuthenticated: boolean;
   accessTier?: AccessTier | null;
-  checkoutUrl: string;
   onSelectModule: (module: ModuleId) => void;
   onGoToAccessGate: () => void;
   onOpenCodeModal: () => void;
@@ -39,7 +38,6 @@ const SERGE_PHOTO_PATH = '/assets/aistudio/SERGE_COACH_b6f27ed0.jpg';
 export function ModuleCodeSergeDessel({
   isAuthenticated,
   accessTier,
-  checkoutUrl,
   onSelectModule,
   onGoToAccessGate,
   onOpenCodeModal,
@@ -199,7 +197,7 @@ export function ModuleCodeSergeDessel({
                   onClick={onGoToAccessGate}
                   className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] bg-[#050d1a] hover:bg-[#0f2038] text-[#f0c850] border border-[#d4af37]/40 text-xs sm:text-sm font-medium rounded-md transition-colors text-center sm:whitespace-nowrap"
                 >
-                  <span>Essayer le Reset Rapide (48h gratuit)</span>
+                  <span>Saisir un code d’accès</span>
                   <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
                 </button>
               )}
