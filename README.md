@@ -10,7 +10,7 @@ Application web française d'éducation à la santé dédiée au nerf vague, ins
 
 ## 1. Lancer en local
 
-Prérequis : **Node.js 22+**.
+Prérequis : **Node.js >= 24.12.0** (requis par les paquets Firebase ; `.nvmrc` et `.node-version` fixent `24.12.0`).
 
 ```bash
 npm install          # .npmrc active legacy-peer-deps (conflit esbuild / Vite 8)
@@ -59,7 +59,7 @@ git push -u origin main
    | Build output directory | `dist` |
    | Root directory | `/` |
 
-4. Onglet **Environment variables (advanced)** ajouter : `NODE_VERSION` = `22`.
+4. Onglet **Environment variables (advanced)** ajouter : `NODE_VERSION` = `24.12.0` (ou laisser Cloudflare lire `.nvmrc` / `.node-version`).
 5. **Save and Deploy**. Le premier build prend 1–3 min ; le site est publié sur `https://vagali-csd40.pages.dev` (nom adapté selon le projet).
 
 ### Étape 3 — Fonctionnement automatique

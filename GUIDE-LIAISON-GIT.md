@@ -48,7 +48,7 @@ En cas de conflit sur `package.json` ou `.gitignore`, conserver la version du do
    | Build command | `npm run build` |
    | Build output directory | `dist` |
    | Root directory | `/` |
-   | Variable d'environnement | `NODE_VERSION` = `22` |
+   | Variable d'environnement | `NODE_VERSION` = `24.12.0` |
 
 5. **Save and Deploy** (ou *Save configuration* puis premier déploiement).
 6. Suivre l'exécution dans l'onglet **Deployments** ; l'ancien déploiement direct reste servi tant que le premier build Git n'a pas réussi (pas de coupure).

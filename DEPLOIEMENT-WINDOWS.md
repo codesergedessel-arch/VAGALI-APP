@@ -4,7 +4,7 @@ Méthode sans GitHub : on construit le site sur le PC, puis on envoie le dossier
 
 ## Prérequis
 
-- **Node.js 22 LTS** installé : <https://nodejs.org> (vérifier avec `node -v` dans le terminal).
+- **Node.js >= 24.12.0** installé : <https://nodejs.org> (vérifier avec `node -v` dans le terminal).
 - Le dossier extrait du projet : `C:\Users\EFW\Downloads\VAGALI-APP-main`.
 - Navigateur connecté à votre compte Cloudflare pour l'autorisation Wrangler.
 
@@ -68,4 +68,4 @@ Ne commitez jamais le token dans le dépôt.
 | `wrangler: command not found` | Utiliser `npx wrangler …` |
 | Compte Cloudflare erroné | `npx wrangler logout` puis `npx wrangler login` |
 | `Project not found` | Vérifier le nom `vagali-csd40` et l'ID de compte dans l'URL du dashboard |
-| `node -v` absent | Installer Node.js 22 LTS puis rouvrir le terminal |
+| `node -v` absent | Installer Node.js >= 24.12.0 puis rouvrir le terminal |

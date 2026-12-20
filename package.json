@@ -13,7 +13,7 @@
     "deploy:pages": "npx wrangler pages deploy dist --project-name vagali-csd40 --branch main --account-id ac334d7ff22abdd762508331995d5772"
   },
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=24.12.0"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
