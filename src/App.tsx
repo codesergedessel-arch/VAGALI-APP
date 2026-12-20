@@ -234,7 +234,11 @@ export default function App() {
           const isStale = coordinator.getMutationSeq() !== startSeq;
           if (!isStale && result.mergedState && result.mergedState !== stateRef.current) {
             skipNextPushRef.current = true;
-            setState(result.mergedState);
+            const mergedBusinessState = result.mergedState;
+            setState((prev) => ({
+              ...mergedBusinessState,
+              activeModule: prev.activeModule,
+            }));
           }
 
           if (result.initialReadSucceeded) {
@@ -295,7 +299,11 @@ export default function App() {
           const isStale = coordinator.getMutationSeq() !== startSeq;
           if (!isStale && pushed.mergedState && pushed.mergedState !== stateRef.current) {
             skipNextPushRef.current = true;
-            setState(pushed.mergedState);
+            const mergedBusinessState = pushed.mergedState;
+            setState((prev) => ({
+              ...mergedBusinessState,
+              activeModule: prev.activeModule,
+            }));
           }
         },
         (next) => runQueuedSyncRef.current(next)
@@ -441,7 +449,19 @@ export default function App() {
     }, 1200);
 
     return () => window.clearTimeout(timeoutId);
-  }, [state, firebaseUser, hasActiveAccess, runPushSync]);
+  }, [
+    state.selectedDay,
+    state.planProgress,
+    state.planDailyRatings,
+    state.dailyWellnessEntries,
+    state.vfcEntries,
+    state.diveDurationSec,
+    state.sighCyclesTarget,
+    state.userProfile,
+    firebaseUser,
+    hasActiveAccess,
+    runPushSync,
+  ]);
 
   // À la reconnexion réseau : synchronisation complète (lecture, fusion et écriture sous verrou unique)
   useEffect(() => {

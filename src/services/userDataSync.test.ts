@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import type { PersistedAppState } from '../types/vagus';
+import type { ModuleId, PersistedAppState } from '../types/vagus';
 import {
   createSyncCoordinator,
   extractRemoteSnapshot,
   markPendingChanges,
+  mergePersistedStates,
   prepareLogoutIsolation,
   pullAndMergeUserData,
   pushUserDataChanges,
@@ -338,7 +339,104 @@ async function runTests(): Promise<void> {
   assert.equal(readAccountBackup('uidA'), null);
   assert.equal(readSyncMeta().pendingChanges, false);
 
-  console.log('ALL_12_SYNC_AUDIT_TESTS_PASSED');
+  // Test 13: Tous les 7 modules restent strictement locaux dans mergePersistedStates face à remote.activeModule='urgence'
+  const ALL_MODULES: ModuleId[] = [
+    'urgence',
+    'plan30',
+    'vfc',
+    'preuves',
+    'debunk',
+    'regulation',
+    'csd360',
+  ];
+  for (const mod of ALL_MODULES) {
+    const localWithModule: PersistedAppState = { ...EMPTY, activeModule: mod };
+    const { merged, localHasAdditions } = mergePersistedStates(localWithModule, {
+      ...EMPTY,
+      activeModule: 'urgence',
+      vfcEntries: SAMPLE_B.vfcEntries,
+    });
+    assert.equal(merged.activeModule, mod, `activeModule local '${mod}' ne doit pas être écrasé`);
+    assert.equal(
+      localHasAdditions,
+      false,
+      `le seul changement d'activeModule ('${mod}') ne doit pas déclencher d'écriture distante`
+    );
+    assert.equal(merged.vfcEntries.length, 1, 'les données métier VFC doivent rester fusionnées');
+  }
+
+  // Test 14: GET initial, conflit 409 et relecture online conservent chaque module et excluent activeModule du PUT
+  for (const mod of ALL_MODULES) {
+    resetEnv();
+    const localState: PersistedAppState = {
+      ...SAMPLE_A,
+      activeModule: mod,
+      planProgress: { 1: { respiration: true } },
+      dailyWellnessEntries: [
+        { id: 'dw-1', date: '2026-12-03', sleepQuality: 8, stressLevel: 3 },
+      ],
+      planDailyRatings: { 1: { sleepQuality: 8, stressLevel: 3 } },
+      diveDurationSec: 20,
+      sighCyclesTarget: 5,
+    };
+    const putBodies: Record<string, unknown>[] = [];
+    let putCount = 0;
+
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const method = init?.method || 'GET';
+      if (method === 'PUT') {
+        putCount += 1;
+        const parsed = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        putBodies.push(parsed);
+        if (putCount === 1) {
+          return new Response(JSON.stringify({ error: 'conflict' }), { status: 409 });
+        }
+        return new Response(JSON.stringify({ ok: true, revision: 12 }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          app: 'VAGALI',
+          state: { activeModule: 'urgence', vfcEntries: SAMPLE_B.vfcEntries },
+          revision: putCount === 0 ? 10 : 11,
+        }),
+        { status: 200 }
+      );
+    }) as typeof fetch;
+
+    const pulled = await pullAndMergeUserData('tokA', 'uidA', localState, EMPTY);
+    assert.equal(pulled.ok, true);
+    assert.equal(pulled.mergedState?.activeModule, mod);
+    assert.equal(putBodies.length, 2, 'le conflit 409 doit effectuer exactement un retry PUT');
+
+    // Vérifier qu'activeModule est exclu du payload PUT alors que toutes les données métier y figurent
+    for (const body of putBodies) {
+      const sentState = body.state as Record<string, unknown>;
+      assert.equal('activeModule' in sentState, false, 'activeModule ne doit pas être envoyé au serveur');
+      assert.equal(sentState.selectedDay, SAMPLE_A.selectedDay);
+      assert.equal(sentState.diveDurationSec, 20);
+      assert.equal(sentState.sighCyclesTarget, 5);
+      assert.ok(Array.isArray(sentState.vfcEntries) && sentState.vfcEntries.length === 1);
+      assert.ok(
+        Array.isArray(sentState.dailyWellnessEntries) && sentState.dailyWellnessEntries.length === 1
+      );
+      assert.deepEqual(sentState.planProgress, { 1: { respiration: true } });
+      assert.deepEqual(sentState.planDailyRatings, { 1: { sleepQuality: 8, stressLevel: 3 } });
+      assert.deepEqual(sentState.userProfile, SAMPLE_A.userProfile);
+    }
+
+    // Simuler un événement online qui relit remote.activeModule='urgence'
+    const onlinePull = await pullAndMergeUserData('tokA', 'uidA', localState, EMPTY);
+    assert.equal(onlinePull.mergedState?.activeModule, mod);
+  }
+
+  // Test 15: extractRemoteSnapshot ne classe pas un objet contenant uniquement activeModule comme état métier
+  assert.deepEqual(extractRemoteSnapshot({ activeModule: 'urgence', revision: 1 }), {
+    state: null,
+    revision: 1,
+    updatedAt: null,
+  });
+
+  console.log('ALL_15_SYNC_AUDIT_TESTS_PASSED');
 }
 
 runTests().catch((err) => {

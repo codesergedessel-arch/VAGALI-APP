@@ -15,7 +15,6 @@ const SYNC_META_STORAGE_KEY = 'vagali_csd40_sync_meta_v1';
 const UNSYNCED_BACKUP_PREFIX = 'vagali_csd40_unsynced_backup_v1_';
 
 const PERSISTED_STATE_KEYS: ReadonlyArray<keyof PersistedAppState> = [
-  'activeModule',
   'selectedDay',
   'planProgress',
   'planDailyRatings',
@@ -484,7 +483,8 @@ export function mergePersistedStates(
 
   return {
     merged: {
-      activeModule: remote.activeModule || local.activeModule,
+      // Préférence de navigation strictement locale : ne jamais écraser par une valeur distante
+      activeModule: local.activeModule || 'urgence',
       selectedDay:
         typeof remote.selectedDay === 'number' && remote.selectedDay >= 1 && remote.selectedDay <= 30
           ? remote.selectedDay
@@ -561,6 +561,8 @@ async function executePutState(
   expectedRevision: number
 ): Promise<PutStateOutcome> {
   try {
+    // Exclure activeModule (préférence de navigation locale) des données métier synchronisées
+    const { activeModule: _localNavigationOnly, ...syncableState } = state;
     const response = await fetch(`${CENTRAL_API_BASE_URL}/data/state`, {
       method: 'PUT',
       headers: {
@@ -570,7 +572,7 @@ async function executePutState(
       },
       body: JSON.stringify({
         app: VAGALI_APP_ID,
-        state,
+        state: syncableState,
         expectedRevision,
       }),
     });
