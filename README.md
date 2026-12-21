@@ -2,84 +2,57 @@
 
 Application web française d'éducation à la santé dédiée au nerf vague, inspirée du « Code Serge Dessel® — Livre 5 : Le Nerf Vague ».
 
-**Stack :** React 19 · Vite 8 · TypeScript · Tailwind CSS v4 · Recharts (suivi VFC) · jsPDF (export PDF) · Express (serveur de dev, non déployé sur Pages) · données locales dans `localStorage`.
+**Stack :** React 19 · Vite 8 · TypeScript · Tailwind CSS v4 · Recharts (suivi VFC) · jsPDF (export PDF) · **Firebase Authentication** (`code-serge-dessel`) · **API centrale Cloudflare** (`https://csd-access-api.codesergedessel.workers.dev` + D1) · Express (`server.ts`, serveur de dev local uniquement).
 
 **Modules :** 01 Reset Rapide · 02 Plan 30 Jours · 03 Suivi VFC · 04 Preuves & Anatomie · 05 Débunking & Sécurité · 06 Régulation & Double Attention · 07 Code Serge Dessel® 360.
 
-> Voir `RAPPORT-AUDIT-VAGALI.md` pour l'audit technique et les corrections prioritaires (sécurité des codes d'accès, dépendances, performances).
+> Voir `RAPPORT-AUDIT-VAGALI.md` pour l'état technique actuel de l'architecture et des nettoyages réalisés.
 
 ## 1. Lancer en local
 
 Prérequis : **Node.js >= 24.12.0** (requis par les paquets Firebase ; `.nvmrc` et `.node-version` fixent `24.12.0`).
 
 ```bash
-npm install          # .npmrc active legacy-peer-deps (conflit esbuild / Vite 8)
+npm ci               # installe les dépendances exactement depuis package-lock.json
 npm run dev          # http://localhost:3000 (tsx + Vite en mode développement)
 ```
 
-Build production :
+Variables publiques à définir dans `.env` (voir `.env.example`, aucune clé secrète) :
+- `VITE_FIREBASE_API_KEY`
+- `VITE_FIREBASE_AUTH_DOMAIN`
+- `VITE_FIREBASE_PROJECT_ID` (`code-serge-dessel`)
+- `VITE_FIREBASE_STORAGE_BUCKET`
+- `VITE_FIREBASE_MESSAGING_SENDER_ID`
+- `VITE_FIREBASE_APP_ID`
+
+Vérifications et build de production :
 
 ```bash
+npx tsx src/services/userDataSync.test.ts
+npx tsc --noEmit
 npm run build        # génère dist/
-npm run start        # sert dist/ via Express (NODE_ENV=production conseillé)
 ```
 
-## 2. Déploiement Cloudflare Pages connecté à GitHub
+## 2. Authentification et droits d'accès
 
-Le frontend n'effectue aucun appel `/api` (vérifié dans `src/`) : il se déploie donc tel quel en **statique sur Cloudflare Pages**. Le fichier `server.ts` (Express) n'est pas exécuté sur Pages — voir la note en fin de guide.
+- **Authentification** : compte Firebase e-mail / mot de passe commun aux applications Code Serge Dessel® (projet `code-serge-dessel`).
+- **Vérification des droits** : effectuée exclusivement côté serveur auprès de l'API centrale Cloudflare (`GET /access/check?app=VAGALI`, `POST /access/activate`) avec le jeton Firebase ID Token en en-tête `Authorization: Bearer`. Aucun droit d'accès ni code n'est validé côté navigateur.
+- **Synchronisation des données** : `GET /data/state?app=VAGALI` et `PUT /data/state` (`{ app, state, expectedRevision }`) avec cache local `localStorage` et gestion optimiste des conflits (`409`). La préférence de navigation `activeModule` reste strictement locale au navigateur.
 
-### Étape 1 — Envoyer le code sur GitHub
+## 3. Déploiement Cloudflare Workers Builds
 
-Depuis la racine du projet (le dépôt attendu est `https://github.com/codesergedessel/<NOM-DU-DÉPÔT>`) :
+Le frontend est compilé en assets statiques dans `dist/` et publié via **Cloudflare Workers Builds** (configuration dans `wrangler.toml`, `[assets] directory = "./dist"`, `not_found_handling = "single-page-application"`).
 
-```bash
-git init
-git add .
-git commit -m "VAGALI CSD40° — application initiale"
-git branch -M main
-git remote add origin https://github.com/codesergedessel/<NOM-DU-DÉPÔT>.git
-git push -u origin main
-```
+- **Dépôt GitHub lié** : `codesergedessel-arch/VAGALI-APP`, branche **`main`**
+- **URL de production** : `https://vagali-app.codesergedessel.workers.dev`
+- **Paramètres de build** :
+  - Build command : `npm run build`
+  - Node.js : `24.12.0` (détecté via `.nvmrc` / `.node-version`, ou variable `NODE_VERSION = 24.12.0`)
+  - Variables d'environnement de build : les variables publiques `VITE_FIREBASE_*`
+- Voir `GUIDE-LIAISON-GIT.md` et `DEPLOIEMENT-WINDOWS.md` pour le détail opérationnel.
 
-- Si le dépôt existe déjà avec des fichiers (README initial fourni par GitHub) : `git pull origin main --rebase` avant le `push`.
-- Avec la 2FA, le mot de passe du push doit être un **Personal Access Token** (GitHub → Settings → Developer settings → Personal access tokens, scope `repo`).
+## 4. Notes techniques
 
-### Étape 2 — Connecter le dépôt dans Cloudflare
-
-1. Ouvrir le tableau de bord : <https://dash.cloudflare.com> → **Workers & Pages** → **Create** → **Pages** → **Connect to Git**.
-2. Autoriser l'accès à GitHub, puis sélectionner le dépôt `codesergedessel/<NOM-DU-DÉPÔT>`.
-3. Renseigner les paramètres de build :
-
-   | Champ | Valeur |
-   |---|---|
-   | Project name | `vagali-csd40` |
-   | Production branch | `main` |
-   | Framework preset | `None` |
-   | Build command | `npm run build` |
-   | Build output directory | `dist` |
-   | Root directory | `/` |
-
-4. Onglet **Environment variables (advanced)** ajouter : `NODE_VERSION` = `24.12.0` (ou laisser Cloudflare lire `.nvmrc` / `.node-version`).
-5. **Save and Deploy**. Le premier build prend 1–3 min ; le site est publié sur `https://vagali-csd40.pages.dev` (nom adapté selon le projet).
-
-### Étape 3 — Fonctionnement automatique
-
-- Chaque `git push` sur `main` redéploie automatiquement la production.
-- Chaque Pull Request reçoit un aperçu de déploiement pré-production.
-- Domaine personnalisé : onglet **Custom domains** du projet Pages (ex. `vagali.codesergedessel.com`).
-
-## 3. Déploiement alternatif direct (CLI Wrangler, sans GitHub)
-
-```bash
-npx wrangler login
-npm run build
-npm run deploy:pages        # = npx wrangler pages deploy dist
-```
-
-## 4. Notes importantes
-
-- **`server.ts` / Express n'est pas utilisé par Cloudflare Pages.** Les routes `/api/*` (`/api/health`, `/api/auth/*`, admin Supabase) ne répondront pas sur Pages ; le frontend ne les appelle pas actuellement. Si une API devient nécessaire : soit des **Cloudflare Functions** (dossier `functions/`), soit un hôte Node distinct (Cloud Run, Render, Fly.io, VPS).
-- `.env` est ignoré par `.gitignore` ; les secrets (`SUPABASE_*`, `GEMINI_API_KEY`) se saisissent dans les variables de build de Pages, jamais dans le dépôt.
-- `package-lock.json` est commité (npm). `bun.lock` est exclu du dépôt pour une détection de paquets unifiée sur Pages.
-- Le code d'accès payant est aujourd'hui validé côté navigateur ; à revoir serveur avant commercialisation (point P0 du rapport d'audit).
-- <!-- rebuild-trigger: 2026-12-21 -->
+- **`server.ts` (Express)** n'est utilisé qu'en développement local (`npm run dev` / `npm run start`) ; Cloudflare Workers Builds publie uniquement les assets statiques de `dist/`.
+- `.env` et `.aistudio/` sont ignorés par `.gitignore` ; aucun secret serveur n'est présent dans le dépôt.
+- `package-lock.json` est commité (npm) et `.npmrc` conserve `legacy-peer-deps=true`. `bun.lock` est exclu du dépôt.

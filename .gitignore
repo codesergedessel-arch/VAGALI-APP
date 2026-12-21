@@ -9,4 +9,4 @@ coverage/
 .dev.vars*
 .wrangler/
 bun.lock
-
+.aistudio/

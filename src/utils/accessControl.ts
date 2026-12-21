@@ -1,11 +1,5 @@
 import { AccessSession, AccessTier, ModuleId } from '../types/vagus';
 
-export const DAYS_60_MS = 60 * 24 * 60 * 60 * 1000;
-
-export function normalizeAccessCode(raw: string): string {
-  return raw.trim().toUpperCase().replace(/\s+/g, '');
-}
-
 export function isFullAppTier(tier?: AccessTier | null): boolean {
   return tier === 'tester60' || tier === 'developer' || tier === 'client_entitlement';
 }

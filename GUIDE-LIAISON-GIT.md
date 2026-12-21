@@ -1,70 +1,60 @@
-# Liaison GitHub ↔ Cloudflare Pages — projet `vagali-csd40`
+# Liaison GitHub ↔ Cloudflare Workers Builds — `VAGALI-APP`
 
-## État constaté dans le dashboard
+## Architecture actuelle
 
-- Projet **`vagali-csd40`** (`vagali-csd40.pages.dev`) : **« Aucune connexion Git »** — les déploiements sont des envois manuels (Wrangler / upload direct).
-- Modèle à suivre dans le même compte : **`chironutrition40`** connecté au dépôt `sergedesselacademy-oss/chironutrition40` (badge de répo sur la carte).
+- **Dépôt GitHub central** : `codesergedessel-arch/VAGALI-APP` (branche de production **`main`**).
+- **Déploiement** : **Cloudflare Workers Builds** avec assets statiques définis dans `wrangler.toml` (`[assets] directory = "./dist"`, `not_found_handling = "single-page-application"`).
+- **URL de production** : `https://vagali-app.codesergedessel.workers.dev`.
+- **Authentification & droits** : Firebase Authentication (`code-serge-dessel`) + API centrale Cloudflare (`https://csd-access-api.codesergedessel.workers.dev`).
 
-Une fois la connexion établie : chaque `git push` sur `main` déclenche un build automatique Cloudflare et met à jour `vagali-csd40.pages.dev`.
+Chaque `git push` sur `main` déclenche automatiquement un build Cloudflare Workers Builds et met à jour le site de production.
 
-## Prérequis — le code du dépôt doit contenir les correctifs de build
+## Prérequis dans le dépôt (`main`)
 
-Le dépôt `codesergedessel-arch/VAGALI-APP` contient encore la version d'origine. Un build Cloudflare échouerait sur :
+Les fichiers suivants doivent être présents à la racine du dépôt :
 
-- l'absence de `package-lock.json` et de `.npmrc` (conflit `esbuild` / Vite 8, `ERESOLVE`) ;
-- la dépendance manquante `react-is` (requise par Recharts au build).
+- `package.json` (`engines.node: ">=24.12.0"`)
+- `package-lock.json` (lockfile npm complet avec URL `resolved`, empreintes `integrity` et dépendances optionnelles multi-plateformes)
+- `.npmrc` (`legacy-peer-deps=true`)
+- `.nvmrc` et `.node-version` (`24.12.0`)
+- `wrangler.toml`
 
-La version corrigée est prête localement (`package.json`, `package-lock.json`, `.npmrc`, guides). Deux façons de la pousser :
+Ne jamais commiter `.env`, `.aistudio/`, `node_modules/`, `dist/` ni `bun.lock` (tous exclus par `.gitignore`).
 
-**Voie 1 — depuis cet environnement :** fournir un Personal Access Token GitHub (scope `repo`) ; le commit est poussé automatiquement.
+## Configuration dans le dashboard Cloudflare
 
-**Voie 2 — depuis le PC**, après avoir extrait le zip de projet à jour :
-
-```powershell
-cd "<dossier extrait du zip à jour>"
-git init
-git add .
-git commit -m "Build Pages : lockfile npm, .npmrc, react-is, guides de déploiement"
-git branch -M main
-git remote add origin https://github.com/codesergedessel-arch/VAGALI-APP.git
-git pull origin main --rebase --allow-unrelated-histories
-git push -u origin main
-```
-
-En cas de conflit sur `package.json` ou `.gitignore`, conserver la version du dossier à jour (lockfile, `.npmrc`, `react-is`).
-
-## Étape 1 — connexion dans le dashboard Cloudflare
-
-1. **Workers et Pages** → cliquer sur la carte **`vagali-csd40`**.
-2. Onglet **Settings** → **Builds and deployments** (Builds et déploiements) → **Connect to Git** (Associer un dépôt Git).
-3. Autoriser l'application Cloudflare sur GitHub puis sélectionner `codesergedessel-arch/VAGALI-APP`.
-   - Si le dépôt n'apparaît pas : installer l'accès de l'application Cloudflare sur ce compte/dépôt pendant le flux de connexion.
-4. Paramètres de build :
+1. **Workers & Pages** → sélectionner le Worker VAGALI (`vagali-app`).
+2. Onglet **Settings** → **Builds** → connecter le dépôt GitHub `codesergedessel-arch/VAGALI-APP`.
+3. Vérifier les paramètres de build :
 
    | Champ | Valeur |
    |---|---|
    | Production branch | `main` |
-   | Framework preset | `None` |
    | Build command | `npm run build` |
-   | Build output directory | `dist` |
    | Root directory | `/` |
-   | Variable d'environnement | `NODE_VERSION` = `24.12.0` |
+   | Variable `NODE_VERSION` | `24.12.0` *(ou détection automatique via `.nvmrc` / `.node-version`)* |
 
-5. **Save and Deploy** (ou *Save configuration* puis premier déploiement).
-6. Suivre l'exécution dans l'onglet **Deployments** ; l'ancien déploiement direct reste servi tant que le premier build Git n'a pas réussi (pas de coupure).
+4. Configurer les **variables d'environnement de build** publiques (jamais de secret dans le dépôt) :
+   - `VITE_FIREBASE_API_KEY`
+   - `VITE_FIREBASE_AUTH_DOMAIN` (`code-serge-dessel.firebaseapp.com`)
+   - `VITE_FIREBASE_PROJECT_ID` (`code-serge-dessel`)
+   - `VITE_FIREBASE_STORAGE_BUCKET` (`code-serge-dessel.firebasestorage.app`)
+   - `VITE_FIREBASE_MESSAGING_SENDER_ID` (`377773011253`)
+   - `VITE_FIREBASE_APP_ID`
+
+5. Enregistrer puis déclencher un nouveau build depuis `main`.
 
 ## Fonctionnement après connexion
 
 - Mise à jour : `git push origin main`.
-- Chaque Pull Request reçoit un déploiement de prévisualisation.
-- Domaine personnalisé : onglet **Custom domains** du projet.
+- Un déploiement **Retry build** dans Cloudflare rejoue le **même commit SHA** : pour tester un nouveau commit, vérifier que le SHA affiché correspond bien au dernier `HEAD` de `main`.
+- Vérifier que le domaine `vagali-app.codesergedessel.workers.dev` est autorisé dans Firebase Authentication (*Authorized domains*) et dans les règles CORS du Worker central `csd-access-api`.
 
 ## Dépannage
 
 | Symptôme au build | Correction |
 |---|---|
-| `ERESOLVE unable to resolve dependency tree` | Vérifier que `.npmrc` et `package-lock.json` sont sur `main` ; sinon ajouter la variable `NPM_FLAGS` = `--legacy-peer-deps` |
-| `failed to resolve import "react-is"` | `react-is` doit figurer dans `dependencies` (corrigé dans la version à jour) |
-| Dépôt absent de la liste GitHub | Installer l'application Cloudflare GitHub sur le compte `codesergedessel-arch` |
-| Build vert mais page inchangée | Actualisation forcée `Ctrl + F5` ; cache CDN de 1 à 2 minutes |
-| `Project not found` | Nom du projet : `vagali-csd40` ; compte `ac334d7ff22abdd762508331995d5772` |
+| `npm ci` signale des paquets manquants (ex. `@esbuild/*` ou `firebase`) | Vérifier le SHA du commit construit par Cloudflare et que `package-lock.json` est à jour et complet sur `main` |
+| `EBADENGINE` (Node 22 au lieu de 24) | Vérifier `NODE_VERSION = 24.12.0` dans Cloudflare et la présence de `.nvmrc` / `.node-version` |
+| `ERESOLVE unable to resolve dependency tree` | Vérifier que `.npmrc` (`legacy-peer-deps=true`) est présent à la racine de `main` |
+| Build vert mais page inchangée | Actualisation forcée `Ctrl + F5` ou attente de 1 à 2 minutes (cache CDN) |

@@ -53,9 +53,6 @@ import {
 } from './utils/accessControl';
 
 const STORAGE_KEY = 'vagali_csd40_nerf_vague_v1';
-const DIVE_DEFAULT_MIGRATION_KEY = 'vagali_csd40_dive15_migrated_v1';
-const ID_FORM_DEFAULT_MIGRATION_KEY = 'vagali_csd40_id_form_default_v1';
-const LANDING_HOME_MIGRATION_KEY = 'vagali_csd40_landing_home_v1';
 
 const DEFAULT_STATE: PersistedAppState = {
   activeModule: 'urgence',
@@ -73,42 +70,17 @@ function loadInitialState(): PersistedAppState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      window.localStorage.setItem(DIVE_DEFAULT_MIGRATION_KEY, '1');
-      window.localStorage.setItem(ID_FORM_DEFAULT_MIGRATION_KEY, '1');
-      window.localStorage.setItem(LANDING_HOME_MIGRATION_KEY, '1');
       return DEFAULT_STATE;
     }
-    const parsed = JSON.parse(raw) as Partial<PersistedAppState> & {
-      accessSession?: {
-        tier?: string;
-        codeUsed?: string;
-        activatedAt?: number;
-        user?: UserProfile;
-      } | null;
-    };
-    const hasMigratedDiveDefault =
-      window.localStorage.getItem(DIVE_DEFAULT_MIGRATION_KEY) === '1';
-    if (!hasMigratedDiveDefault) {
-      window.localStorage.setItem(DIVE_DEFAULT_MIGRATION_KEY, '1');
-    }
-    const hasMigratedIdFormDefault =
-      window.localStorage.getItem(ID_FORM_DEFAULT_MIGRATION_KEY) === '1';
-    if (!hasMigratedIdFormDefault) {
-      window.localStorage.setItem(ID_FORM_DEFAULT_MIGRATION_KEY, '1');
-    }
-    const hasMigratedLandingHome =
-      window.localStorage.getItem(LANDING_HOME_MIGRATION_KEY) === '1';
-    if (!hasMigratedLandingHome) {
-      window.localStorage.setItem(LANDING_HOME_MIGRATION_KEY, '1');
-    }
+    const parsed = JSON.parse(raw) as Partial<PersistedAppState>;
 
-    const legacyProfile = parsed.userProfile ?? parsed.accessSession?.user ?? null;
+    const savedProfile = parsed.userProfile ?? null;
     const validProfile =
-      legacyProfile &&
-      typeof legacyProfile.lastName === 'string' &&
-      typeof legacyProfile.firstName === 'string' &&
-      typeof legacyProfile.email === 'string'
-        ? legacyProfile
+      savedProfile &&
+      typeof savedProfile.lastName === 'string' &&
+      typeof savedProfile.firstName === 'string' &&
+      typeof savedProfile.email === 'string'
+        ? savedProfile
         : null;
 
     return {
@@ -127,10 +99,7 @@ function loadInitialState(): PersistedAppState {
         ? parsed.dailyWellnessEntries
         : [],
       vfcEntries: Array.isArray(parsed.vfcEntries) ? parsed.vfcEntries : [],
-      diveDurationSec:
-        hasMigratedDiveDefault && typeof parsed.diveDurationSec === 'number'
-          ? parsed.diveDurationSec
-          : 15,
+      diveDurationSec: typeof parsed.diveDurationSec === 'number' ? parsed.diveDurationSec : 15,
       sighCyclesTarget:
         typeof parsed.sighCyclesTarget === 'number' ? parsed.sighCyclesTarget : 4,
       userProfile: validProfile,
