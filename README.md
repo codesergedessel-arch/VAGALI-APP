@@ -82,3 +82,4 @@ npm run deploy:pages        # = npx wrangler pages deploy dist
 - `.env` est ignoré par `.gitignore` ; les secrets (`SUPABASE_*`, `GEMINI_API_KEY`) se saisissent dans les variables de build de Pages, jamais dans le dépôt.
 - `package-lock.json` est commité (npm). `bun.lock` est exclu du dépôt pour une détection de paquets unifiée sur Pages.
 - Le code d'accès payant est aujourd'hui validé côté navigateur ; à revoir serveur avant commercialisation (point P0 du rapport d'audit).
+- <!-- rebuild-trigger: 2026-12-21 -->
